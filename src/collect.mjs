@@ -6,6 +6,7 @@ import { isOpen, sameJobKey } from './filter.mjs';
 import { localSources } from './sources/local.mjs';
 import { systemSources } from './sources/systems.mjs';
 import { remoteSources } from './sources/remote.mjs';
+import { LISTS, mergeItems } from './more.mjs';
 
 const MAX_PER_REMOTE_COMPANY = 4;
 const idFor = (job) => createHash('sha1').update(`${job.source}|${job.url}|${job.title}`).digest('hex').slice(0, 12);
@@ -75,6 +76,26 @@ const save = async (file, data, space) => {
   await rename(file + '.tmp', file);
 };
 
+/** Scholarships, AI tools and news. A problem here must never stop the jobs. */
+async function collectMore(dir, state, now) {
+  const at = new Date(now).toISOString();
+  await Promise.all(LISTS.map(async (list) => {
+    try {
+      const old = (await readOr(`${dir}/${list.file}`, { items: [] })).items;
+      const results = await loadAll(list.sources, now, (name) => !!state[`${list.file} ${name}`]?.okAt);
+      const items = mergeItems(old, results, list, now);
+      for (const r of results) {
+        const key = `${list.file} ${r.source.name}`;
+        state[key] = { ...state[key], triedAt: at, ...(r.ok ? { okAt: at, error: undefined } : { error: r.error }) };
+        console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${key}: ${r.jobs.length} read, ${items.filter((i) => i.source === r.source.name).length} in the list${r.error ? ` (${r.error})` : ''}`);
+      }
+      if (results.some((r) => r.ok)) await save(`${dir}/${list.file}`, { updated: at, items });
+    } catch (e) {
+      console.log(`FAIL ${list.file}: ${e.message}`);
+    }
+  }));
+}
+
 async function main() {
   const dir = process.env.OUT_DIR ?? 'out';
   await mkdir(dir, { recursive: true });
@@ -90,6 +111,7 @@ async function main() {
   }
   if (results.every((r) => !r.ok)) throw new Error('Every source failed, so the old list was kept.');
   await save(`${dir}/jobs.json`, { updated: at, jobs });
+  await collectMore(dir, state, now);
   await save(`${dir}/state.json`, state, 1);
   const added = jobs.filter((j) => j.firstSeen === at).length;
   console.log(`${jobs.length} jobs: ${jobs.filter((j) => j.local).length} in Ethiopia, ${jobs.filter((j) => !j.local).length} remote, ${added} new. ${((Date.now() - now) / 1000).toFixed(1)} s`);

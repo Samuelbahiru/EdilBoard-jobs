@@ -1,4 +1,4 @@
-# Collects tech jobs every 30 minutes, saves the list on the "data" branch and puts it online.
+# Collects tech jobs, scholarships, AI tools and news every 30 minutes, saves the lists on the "data" branch and puts them online.
 # GitHub's own timer skips many runs, so the robot keeps its own clock: after each run the "next" job
 # waits 30 minutes and starts the robot again. The wait is the wait timer of the "half-hour" environment
 # (Settings, Environments), so no computer is busy while it waits. GitHub's timer below only restarts
@@ -40,20 +40,21 @@ jobs:
           branch="$(git ls-remote --heads origin data)"
           if [ -n "$branch" ]; then
             git fetch --depth 1 origin data
-            git show FETCH_HEAD:jobs.json > out/jobs.json
-            git show FETCH_HEAD:state.json > out/state.json
+            git archive FETCH_HEAD | tar -x -C out
+            test -s out/jobs.json
           fi
       - name: Collect jobs
         run: node src/collect.mjs
         env:
           OUT_DIR: out
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Save the list
         run: |
           mkdir site
-          cp out/jobs.json site/
+          for f in jobs study tools news; do if [ -s "out/$f.json" ]; then cp "out/$f.json" site/; fi; done
           cd out
           git init -q -b data
-          git add jobs.json state.json
+          git add ./*.json
           git -c user.name="EdilBoard robot" -c user.email="robot@users.noreply.github.com" commit -q -m "Update jobs"
           git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" push -q --force "https://github.com/${GITHUB_REPOSITORY}.git" data
         env:
