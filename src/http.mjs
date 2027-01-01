@@ -84,4 +84,4 @@ export async function getText(url, headers) {
   }
 }
 
-export const getJson = async (url) => JSON.parse(await getText(url, { accept: 'application/json' }));
+export const getJson = async (url, headers) => JSON.parse(await getText(url, { accept: 'application/json', ...headers }));
