@@ -1,4 +1,8 @@
 # Collects tech jobs every 30 minutes, saves the list on the "data" branch and puts it online.
+# GitHub's own timer skips many runs, so the robot keeps its own clock: after each run the "next" job
+# waits 30 minutes and starts the robot again. The wait is the wait timer of the "half-hour" environment
+# (Settings, Environments), so no computer is busy while it waits. GitHub's timer below only restarts
+# the robot if that chain ever stops. "concurrency" makes sure there is never more than one chain.
 name: Job robot
 on:
   schedule:
@@ -12,6 +16,14 @@ concurrency:
   group: job-robot
   cancel-in-progress: false
 jobs:
+  clock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      start: ${{ steps.now.outputs.start }}
+    steps:
+      - id: now
+        run: echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -52,3 +64,26 @@ jobs:
           retention-days: 1
       - id: online
         uses: actions/deploy-pages@v4
+  next:
+    needs: [clock, collect]
+    # Also after a failed run, so one bad run never stops the clock.
+    if: ${{ !cancelled() && needs.clock.result == 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: half-hour
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          START: ${{ needs.clock.outputs.start }}
+        run: |
+          waited=$(( ($(date +%s) - START) / 60 ))
+          echo "Waited $waited minutes."
+          # Without the wait timer this would start runs without a pause, so stop instead.
+          if [ "$waited" -lt 25 ]; then
+            echo "::error::The half-hour environment has no 30 minute wait timer."
+            exit 1
+          fi
+          gh workflow run robot.yml --repo "$GITHUB_REPOSITORY" --ref main
